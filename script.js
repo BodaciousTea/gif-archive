@@ -39,6 +39,13 @@ const savedGifs = [
   "you're not seeing the bigger picture.GIF", "you're week youre weak paulie.GIF",
 ];
 
+// A saved reference to Silvio's "over here" clip on Tenor.
+const savedLinks = [{
+  quote: "Gabagool? Over here! (Silvio Dante)",
+  gif: "https://media1.tenor.com/m/7y-m5q8fpOYAAAAd/sopranos-silvio.gif",
+  filename: "Silvio - Gabagool over here.gif",
+}];
+
 const gallery = document.getElementById("gif-gallery");
 const searchInput = document.getElementById("search-input");
 const resultsCount = document.getElementById("results-count");
@@ -80,15 +87,21 @@ function createCard({ quote, gif, fallbackImage, filename, isLive = false }) {
   image.decoding = "async";
   image.referrerPolicy = "no-referrer";
   image.addEventListener("error", () => {
+    if (!gallery.contains(card)) return;
     if (fallbackImage && image.src !== fallbackImage) {
       image.src = fallbackImage;
       return;
     }
 
     card.remove();
-    if (isLive && !gallery.querySelector(".gif-card")) {
+    const remaining = gallery.querySelectorAll(".gif-card").length;
+    if (remaining || !isLive) {
+      const source = isLive ? "live" : "saved";
+      resultsCount.textContent = `Showing ${remaining} ${source} GIF${remaining === 1 ? "" : "s"}`;
+      if (!remaining) setMessage("Matching GIF images could not be loaded.");
+    } else {
       const savedCount = showSavedGifs(searchInput.value);
-      if (!savedCount) setMessage("No GIFs found.");
+      if (!savedCount) setMessage("Live GIF images could not be loaded.");
     }
   });
 
@@ -113,6 +126,8 @@ function showSavedGifs(filter = "") {
     return words.every((word) => text.includes(word));
   });
 
+  const links = savedLinks.filter(({ quote }) => words.every(word => normalize(quote).includes(word)));
+  const count = matches.length + links.length;
   gallery.replaceChildren();
   const fragment = document.createDocumentFragment();
   matches.forEach((filename) => {
@@ -122,25 +137,27 @@ function showSavedGifs(filter = "") {
       filename,
     }));
   });
+  links.forEach(link => fragment.appendChild(createCard(link)));
   gallery.appendChild(fragment);
-  resultsCount.textContent = `Showing ${matches.length} saved GIF${matches.length === 1 ? "" : "s"}`;
-  return matches.length;
+  resultsCount.textContent = `Showing ${count} saved GIF${count === 1 ? "" : "s"}`;
+  return count;
 }
 
 async function searchYarn(query) {
-  currentRequest?.abort();
-  currentRequest = new AbortController();
+  const request = new AbortController();
+  currentRequest = request;
 
   setMessage();
   gallery.replaceChildren();
-  resultsCount.textContent = "Searching Yarn...";
+  resultsCount.textContent = "Searching GIFs...";
 
   try {
     const url = new URL(SEARCH_API);
     url.searchParams.set("q", query);
-    const response = await fetch(url, { signal: currentRequest.signal });
+    const response = await fetch(url, { signal: request.signal });
     const data = await response.json();
 
+    if (request.signal.aborted) return;
     if (!response.ok) throw new Error(data.error || "The search service is unavailable.");
 
     const results = Array.isArray(data.results) ? data.results : [];
@@ -161,9 +178,9 @@ async function searchYarn(query) {
     gallery.replaceChildren(fragment);
     resultsCount.textContent = `Found ${results.length} Sopranos GIF${results.length === 1 ? "" : "s"}`;
   } catch (error) {
-    if (error.name === "AbortError") return;
-    const savedCount = showSavedGifs(query);
-    if (!savedCount) setMessage("No GIFs found.");
+    if (request.signal.aborted) return;
+    showSavedGifs(query);
+    setMessage("Live search is unavailable. Showing matches from the saved collection.");
   }
 }
 
@@ -171,8 +188,8 @@ function handleSearch(value) {
   window.clearTimeout(searchTimer);
   const query = value.trim();
 
+  currentRequest?.abort();
   if (!query) {
-    currentRequest?.abort();
     setMessage();
     showSavedGifs();
     return;
